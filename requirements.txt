@@ -19,6 +19,7 @@ multidict==7.3.0
 platformdirs==4.16.0
 propcache==0.5.4
 Pygments==2.21.0
+python-dotenv==1.2.4
 redis==8.2.1
 requests==2.34.2
 rich==15.0.0

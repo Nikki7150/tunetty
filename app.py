@@ -5,7 +5,7 @@ from textual import events
 
 class MyApp(App):
     BINDINGS = [
-        Binding("q", "quit", "Quit", show=False, priority=True)
+        Binding("q", "quit", "Quit", show=False)
     ]
     def compose(self) -> ComposeResult:
         yield Label("Hello World") # adds one widget
