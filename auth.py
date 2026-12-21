@@ -6,11 +6,13 @@ from dotenv import load_dotenv
 from urllib.parse import urlencode, urlparse, parse_qs
 import webbrowser
 from http.server import HTTPServer, BaseHTTPRequestHandler
+import httpx
 
 load_dotenv()
 CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 REDIRECT_URI = "http://127.0.0.1:8888/callback"
 SCOPE = "user-read-currently-playing"
+TOKEN_URL = "https://accounts.spotify.com/api/token"
 
 def make_verifier() -> str:
     return secrets.token_urlsafe(64)
@@ -30,8 +32,8 @@ def build_login_url(state: str, code_challenge: str) -> str:
         "redirect_uri": REDIRECT_URI,
         "state": state,
         "scope": SCOPE,
-        "code_challenge_method": "S256",
         "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
     }
     full_url = f"{base_url}?{urlencode(params)}"
     return full_url
@@ -61,6 +63,22 @@ class CallbackHandler(BaseHTTPRequestHandler):
             message = "<h1>Success!</h1><p>You can close this tab and return to the app.</p>"
         self.wfile.write(message.encode("utf-8"))
 
+def exchange_code_for_token(code: str, verifier: str) -> dict:
+    payload = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": REDIRECT_URI,
+        "client_id": CLIENT_ID,
+        "code_verifier": verifier,
+    }
+    with httpx.Client() as client:
+        response = client.post(
+            TOKEN_URL,
+            data=payload,
+        )
+        response.raise_for_status()
+        return response.json()
+
 if __name__ == "__main__":
     verifier = make_verifier()
     challenge = make_challenge(verifier)
@@ -75,5 +93,14 @@ if __name__ == "__main__":
     finally:
         server.server_close()
     result = server.auth_result
-    
-    
+    if result is None:
+        raise RuntimeError("Login timed out or no callback was received.")
+    if result["error"] is not None:
+        raise RuntimeError(f"Spotify authorization failed: {result['error']}")
+    if result["state"] != state:
+        raise RuntimeError("State mismatch! Possible CSRF attack.")
+    if result["code"] is None:
+        raise RuntimeError("No Authorization code returned by Spotify.")
+    print("Auth code received: ", result["code"])
+    tokens = exchange_code_for_token(result["code"], verifier)
+    print(list(tokens.keys()))
