@@ -3,7 +3,9 @@ import hashlib
 import base64
 import os
 from dotenv import load_dotenv
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse, parse_qs
+import webbrowser
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
 load_dotenv()
 CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
@@ -34,9 +36,44 @@ def build_login_url(state: str, code_challenge: str) -> str:
     full_url = f"{base_url}?{urlencode(params)}"
     return full_url
 
+class CallbackHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path != "/callback": 
+            self.send_response(404)
+            self.end_headers()
+            return
+        params = parse_qs(parsed.query)
+        code = params.get("code", [None])[0]
+        state = params.get("state", [None])[0]
+        error = params.get("error", [None])[0]
+        self.server.auth_result = {
+            "code": code,
+            "state": state,
+            "error": error,
+        }
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        if error:
+            message = "<h1>Authorization cancelled.</h1><p>You can close this tab</p>"
+        else:
+            message = "<h1>Success!</h1><p>You can close this tab and return to the app.</p>"
+        self.wfile.write(message.encode("utf-8"))
+
 if __name__ == "__main__":
     verifier = make_verifier()
     challenge = make_challenge(verifier)
     state = make_state()
     login_url = build_login_url(state, challenge)
-    print(login_url)
+    server = HTTPServer(("127.0.0.1", 8888), CallbackHandler)
+    server.timeout = 60
+    server.auth_result = None
+    webbrowser.open(login_url)
+    try:
+        server.handle_request()
+    finally:
+        server.server_close()
+    result = server.auth_result
+    
+    
