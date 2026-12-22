@@ -2,17 +2,21 @@ import secrets
 import hashlib
 import base64
 import os
+import json
 from dotenv import load_dotenv
 from urllib.parse import urlencode, urlparse, parse_qs
 import webbrowser
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import httpx
+from pathlib import Path
 
 load_dotenv()
 CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 REDIRECT_URI = "http://127.0.0.1:8888/callback"
 SCOPE = "user-read-currently-playing"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
+TOKEN_FILE = Path("./tokens.json")
+PLAYING_URL = "https://api.spotify.com/v1/me/player/currently-playing"
 
 def make_verifier() -> str:
     return secrets.token_urlsafe(64)
@@ -79,6 +83,39 @@ def exchange_code_for_token(code: str, verifier: str) -> dict:
         response.raise_for_status()
         return response.json()
 
+def refreshing_token(refresh_token):
+    with httpx.Client() as client:
+        response = client.post(
+            TOKEN_URL,
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": CLIENT_ID
+            }
+        )
+        response.raise_for_status()
+        return response.json()
+
+def save_tokens(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+
+def load_tokens(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    with path.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+def get_currently_playing_track(access_token):
+    with httpx.Client() as client:
+        response = client.get(
+            PLAYING_URL,
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        return response
+
 if __name__ == "__main__":
     verifier = make_verifier()
     challenge = make_challenge(verifier)
@@ -101,6 +138,13 @@ if __name__ == "__main__":
         raise RuntimeError("State mismatch! Possible CSRF attack.")
     if result["code"] is None:
         raise RuntimeError("No Authorization code returned by Spotify.")
-    print("Auth code received: ", result["code"])
     tokens = exchange_code_for_token(result["code"], verifier)
-    print(list(tokens.keys()))
+    expires_in = tokens["expires_in"]
+    refresh_token = tokens["refresh_token"]
+    save_tokens(TOKEN_FILE, tokens)
+    saved = load_tokens(TOKEN_FILE)
+    if saved:
+        print("Loaded refresh token:", list(saved.keys()))
+    response = get_currently_playing_track(tokens["access_token"])
+    print(response.status_code)
+    print(response.text)
